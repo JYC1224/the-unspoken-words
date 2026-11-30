@@ -1,0 +1,9 @@
+{
+  "name": "the-unspoken-words-ch01",
+  "version": "3.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test"
+  }
+}

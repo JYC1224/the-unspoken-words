@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="《未說出口的話》第一章。先探索十五歲時的家，再用三次行動向媽媽說出感受。">
+  <meta name="theme-color" content="#121820">
+  <title>未說出口的話 · 來不及說的委屈</title>
+  <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="scenario.css">
+  <script type="module" src="src/main.js"></script>
+</head>
+<body>
+  <header class="masthead">
+    <div class="shell masthead-inner">
+      <div class="wordmark">
+        <span class="brand-icon" aria-hidden="true"></span>
+        <span lang="en">The Unspoken Words</span>
+      </div>
+      <nav class="toolbar" aria-label="遊戲工具">
+        <button id="inventory-button" class="button plain compact" type="button" hidden><kbd>I</kbd> 線索</button>
+        <button id="help-button" class="button plain compact" type="button"><span class="help-icon" aria-hidden="true">?</span> 操作說明</button>
+      </nav>
+    </div>
+  </header>
+
+  <main class="shell">
+    <section id="title-screen" class="title-screen" aria-labelledby="game-title">
+      <div class="title-copy">
+        <p class="chapter-label" lang="en">CHAPTER 01</p>
+        <h1 id="game-title">未說出口的話</h1>
+        <p class="hero-chapter">來不及說的委屈</p>
+        <button id="start-button" class="button primary start-button" type="button" disabled>開始遊戲</button>
+        <div id="last-record" class="last-record" hidden></div>
+      </div>
+      <figure class="room-frame title-room">
+        <div class="room-heading">
+          <span class="room-place">主角房間</span>
+          <span class="room-time">6 月 12 日 · 星期五 · 傍晚</span>
+        </div>
+        <canvas id="title-map" width="640" height="448" role="img" aria-label="傍晚的像素風房間，主角站在木地板上"></canvas>
+      </figure>
+    </section>
+
+    <section id="play-screen" aria-labelledby="chapter-title" hidden>
+      <div class="chapter-heading">
+        <div>
+          <p class="chapter-label" lang="en">CHAPTER 01</p>
+          <h1 id="chapter-title">來不及說的委屈</h1>
+        </div>
+        <p id="phase-tag" class="phase-tag"></p>
+      </div>
+
+      <div class="game-layout">
+        <div class="room-frame game-room">
+          <div class="room-heading">
+            <span id="play-place" class="room-place">主角房間</span>
+            <span id="room-position" class="room-time" aria-live="polite">6 月 12 日 · 星期五 · 傍晚</span>
+          </div>
+          <div class="map-viewport">
+            <canvas id="game-map" width="672" height="504" aria-label="住宅探索地圖，使用方向鍵或 WASD 移動"></canvas>
+            <div id="shift-overlay" class="shift-overlay" aria-hidden="true" hidden>
+              <strong lang="en">MEMORY SHIFT</strong>
+              <span>記憶轉折</span>
+            </div>
+            <div id="notification" class="notification" hidden>
+              <span id="notice-copy" role="status"></span>
+              <button id="notice-dismiss" type="button" class="notice-dismiss" aria-label="關閉提示">×</button>
+            </div>
+          </div>
+          <div id="exploration-prompt" class="room-prompt">
+            <p id="nearby" class="nearby" aria-live="polite"></p>
+            <p id="proximity-cost" class="nearby-detail"></p>
+          </div>
+        </div>
+
+        <aside id="hud" class="hud" aria-label="關卡資訊"></aside>
+      </div>
+
+      <div class="control-bar" aria-label="快捷鍵">
+        <span><kbd>WASD</kbd> <span class="key-alt">/</span> <kbd>↑↓←→</kbd> 移動</span>
+        <span><kbd>E</kbd> 互動</span>
+        <span><kbd>I</kbd> 線索</span>
+        <span><kbd>Esc</kbd> 關閉視窗</span>
+      </div>
+    </section>
+
+    <section id="scenario-screen" class="scenario-screen" aria-labelledby="scenario-title" hidden></section>
+    <section id="result-screen" class="result-screen" aria-labelledby="result-title" hidden></section>
+  </main>
+
+  <dialog id="dialog" aria-labelledby="dialog-title"></dialog>
+  <noscript>請啟用 JavaScript，再用本機瀏覽器開啟遊戲。</noscript>
+</body>
+</html>
