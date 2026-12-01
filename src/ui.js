@@ -5,12 +5,18 @@ export function el(tag, className = "", content) {
   return node;
 }
 
+export function svg(tag, attributes = {}) {
+  const node = document.createElementNS("http://www.w3.org/2000/svg", tag);
+  for (const [name, value] of Object.entries(attributes)) node.setAttribute(name, value);
+  return node;
+}
+
 export function button(label, onClick, { primary = false, disabled = false, className = "" } = {}) {
   const node = el("button", "button", label);
   node.type = "button";
   node.disabled = disabled;
   if (primary) node.classList.add("primary");
-  if (className) node.classList.add(...className.split(" "));
+  if (className.trim()) node.classList.add(...className.trim().split(/\s+/));
   node.addEventListener("click", onClick);
   return node;
 }

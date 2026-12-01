@@ -1,472 +1,707 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { ch01 } from "../src/chapters/ch01.js";
-import { createLegacyStore, Game, Phase } from "../src/game.js";
-import { Discovery, doorBetween, isWalkable, stepInRoom, zoneAt, zoneDistances } from "../src/room.js";
+import { Game, Phase, View, createLegacyStore } from "../src/game.js";
+import { Discovery, isWalkable, stepInRoom } from "../src/room.js";
 
+const moves = [[0, 1], [0, -1], [1, 0], [-1, 0]];
+const { room, objects, puzzle } = ch01;
 const shortcut = "SHORTCUT_HALL_LIVING";
-const zones = { A: [11, 5], B: [12, 9], C: [3, 9], D: [12, 12], E: [18, 10], F: [20, 14] };
-const steps = [[0, 1], [0, -1], [1, 0], [-1, 0]];
 
-function openGame(chapter = ch01) {
-  const game = new Game(chapter);
+function play() {
+  const game = new Game(ch01);
   assert.equal(game.start(), true);
-  assert.equal(game.state.phase, Phase.INTRO);
   assert.equal(game.enterExploration(), true);
   return game;
 }
 
-function walk(game, route, destination = zones[route.at(-1) ?? game.state.currentZone]) {
-  const { room } = game.chapter;
-  const sequence = [game.state.currentZone, ...route];
-  const queue = [[game.state.position, 0, []]];
-  const seen = new Set([game.state.position.join() + ":0"]);
-  for (const [tile, index, path] of queue) {
-    if (index === sequence.length - 1 && tile.join() === destination.join()) {
+function walk(game, destination) {
+  const key = destination.join();
+  const seen = new Set([game.state.position.join()]);
+  const queue = [[game.state.position, []]];
+  for (const [tile, path] of queue) {
+    if (tile.join() === key) {
       for (const step of path) assert.equal(game.move(step), null);
       assert.deepEqual(game.state.position, destination);
       return;
     }
-    for (const step of steps) {
+    for (const step of moves) {
       const next = stepInRoom(room, tile, step, game.state.openShortcuts);
-      if (next === tile) continue;
-      const zone = zoneAt(room, next);
-      const nextIndex = zone === sequence[index] ? index : index + 1;
-      const key = next.join() + ":" + nextIndex;
-      if (zone !== sequence[nextIndex] || seen.has(key)) continue;
-      seen.add(key);
-      queue.push([next, nextIndex, [...path, step]]);
+      if (seen.has(next.join())) continue;
+      seen.add(next.join());
+      queue.push([next, [...path, step]]);
     }
   }
-  assert.fail("No test path through " + sequence.join(" → "));
+  assert.fail("No path to " + key);
 }
 
-function buy(game, id, route = []) {
-  const object = game.chapter.objects[id];
-  walk(game, route, object.at);
-  if (object.container) assert.equal(game.openContainer(object.container), true);
-  assert.equal(game.explore(id), true);
-  assert.equal(game.state.movementRemaining, 2);
-  assert.equal(game.explore(id), false);
-  game.finishExploration();
+function inspect(game, id) {
+  walk(game, objects[id].at);
+  const result = game.inspectObject(id);
+  assert.ok(result.ok, result.message);
+  return result;
 }
 
-function cross(game, choice = "LATER") {
-  assert.equal(game.state.phase, Phase.CROSSROADS);
-  const moves = game.state.movementRemaining;
-  assert.equal(game.chooseCrossroads(choice), true);
-  assert.equal(game.chooseCrossroads(choice), false);
-  assert.equal(game.state.movementRemaining, moves);
-  game.finishCrossroads();
+function scene(game, object) {
+  walk(game, objects[object].at);
+  assert.ok(game.openScene(objects[object].closeUp));
 }
 
+function hotspot(game, id, item) {
+  const result = game.interactScene(id, item);
+  assert.ok(result.ok, result.message);
+  return result;
+}
 
-function scenario(game, zone) {
-  assert.equal(game.state.phase, Phase.MEMORY_SHIFT);
-  assert.equal(game.state.currentZone, zone);
-  const position = game.state.position;
-  const objects = game.state.inventory;
-  const discovered = [...game.state.discoveredRooms];
-  const doors = [...game.state.openShortcuts];
-  const containers = [...game.state.openContainers];
-  assert.equal(game.enterScenario(), true);
-  assert.equal(game.state.phase, Phase.SCENARIO);
-  assert.equal(game.state.position, position);
-  assert.equal(game.state.inventory, objects);
-  assert.deepEqual([...game.state.discoveredRooms], discovered);
-  assert.deepEqual([...game.state.openShortcuts], doors);
-  assert.deepEqual([...game.state.openContainers], containers);
-  assert.equal(game.state.movementRemaining, 0);
-  assert.equal(game.situationView.remaining, 3);
+function cable(game) {
+  scene(game, "NODE_DRAWER");
+  if (!game.flag("drawerOpen")) hotspot(game, "handle");
+  if (!game.flag("pencilCaseMoved")) hotspot(game, "case");
+  if (!game.has("ITEM_CHARGER")) hotspot(game, "cable");
+  assert.ok(game.leaveScene());
+}
+
+function phone(game, choice) {
+  if (!game.has("ITEM_CHARGER")) cable(game);
+  scene(game, "OBJ_PHONE");
+  if (!game.flag("phoneOn")) hotspot(game, "charge", "ITEM_CHARGER");
+  hotspot(game, "records");
+  if (choice) assert.ok(game.chooseCrossroads(choice).ok);
+  assert.ok(game.leaveScene());
+}
+
+function bag(game) {
+  scene(game, "OBJ_BAG");
+  if (!game.flag("bagOpen")) hotspot(game, "unzip");
+  if (!game.flag("bookMoved")) hotspot(game, "book");
+  if (!game.has("FRAGMENT_A")) hotspot(game, "fragmentA");
+  if (!game.flag("pocketOpen")) hotspot(game, "pocket");
+  if (!game.has("FRAGMENT_B")) hotspot(game, "fragmentB");
+  assert.ok(game.leaveScene());
+}
+
+function table(game) {
+  scene(game, "NODE_TABLE");
+  if (!game.flag("shoppingMoved")) hotspot(game, "shopping");
+  if (!game.has("FRAGMENT_C")) hotspot(game, "fragmentC");
+  if (!game.flag("paperMoved")) hotspot(game, "paper");
+  if (!game.has("FRAGMENT_D")) hotspot(game, "fragmentD");
+  hotspot(game, "board");
+}
+
+function place(game, id, target) {
+  const part = game.pieces[id];
+  return game.placePiece(id, ...(target ?? [part.x, part.y]));
+}
+
+function solve(game, id) {
+  const target = puzzle.pieces[id].center.map((coord, index) => coord + puzzle.origin[index]);
+  while (game.pieces[id].angle) {
+    const p = game.pieces[id];
+    assert.ok(game.placePiece(id, p.x, p.y, true).ok);
+  }
+  assert.ok(place(game, id, target).ok);
+  assert.equal(game.pieces[id].snapped, true);
+}
+
+function club(game) {
+  bag(game);
+  table(game);
+  for (const id of Object.keys(puzzle.pieces)) solve(game, id);
+  assert.ok(game.leaveScene());
+}
+
+function startTalk(game) {
+  walk(game, objects.OBJ_MOTHER.at);
+  assert.equal(game.offerMother(), true);
+  assert.equal(game.startDialogue(), true);
+  assert.equal(game.startDialogue(), false);
+  assert.equal(game.enterDialogue(), true);
+  assert.equal(game.conversation.id, "R1_SCHEDULE");
   return game;
 }
 
-function eventRoute() {
-  const game = openGame();
-  buy(game, "OBJ_PHONE");
-  buy(game, "OBJ_PHOTO", ["B"]);
-  cross(game);
-  buy(game, "OBJ_RECEIPT", ["D"]);
-  buy(game, "OBJ_HEADPHONE", ["E"]);
-  buy(game, "OBJ_BAG", ["F"]);
-  return scenario(game, "F");
+function say(game, id) {
+  const { id: round } = game.conversation;
+  assert.ok(game.speak("respond", id, round), id);
+  assert.ok(game.advance(round));
+  return game;
 }
 
-function supportRoute(choice = "REPLY") {
-  const game = openGame();
-  buy(game, "OBJ_PHONE");
-  buy(game, "OBJ_DIARY");
-  cross(game, choice);
-  buy(game, "OBJ_PHOTO", ["B"]);
-  return scenario(game, "B");
-}
+const responseIds = (game) => game.conversation.responses.map(({ id }) => id);
+const reached = (game) => game.state.dialogue.goals;
+const noDeep = (game) => say(say(say(say(game, "R1_E"), "R2_C"), "R3_B"), "R4_B");
+const end = (game) => {
+  assert.equal(game.state.phase, Phase.ENDING);
+  assert.deepEqual(game.state.position, ch01.ending.at);
+  assert.ok(game.finishEnding());
+  assert.equal(game.state.phase, Phase.RESULT);
+  return game.memoryRecord();
+};
 
-function act(game, id, aid = null, expectedScene) {
-  const before = game.situationView;
-  const option = before.actions.find((action) => action.id === id);
-  assert.ok(option && !option.reason, id + ": " + option?.reason);
-  assert.ok(game.takeAction(id, aid, before.turn).ok);
-  const after = game.situationView;
-  assert.equal(after.remaining, before.remaining - option.cost);
-  assert.equal(after.turn, before.turn + 1);
-  assert.equal(after.latest.id, id);
-  assert.equal(after.latest.aid, aid);
-  assert.equal(after.scene.id, expectedScene ?? option.scene);
-  assert.ok(after.latest.line);
-  assert.ok(after.latest.change);
-  return after;
-}
-
-function earned(view) {
-  return view.result.achieved.map(({ id }) => id);
-}
-
-test("住宅所有通道都是實際碰撞格，五條初始相鄰及側門與格狀地圖一致", () => {
-  const { room, objects } = ch01;
-  for (const open of [new Set(), new Set([shortcut])]) {
-    const actual = new Set();
-    const reachable = [room.start];
-    const seen = new Set([room.start.join()]);
-    for (const tile of reachable) {
-      for (const step of steps) {
-        const next = stepInRoom(room, tile, step, open);
-        const from = zoneAt(room, tile);
-        const to = zoneAt(room, next);
-        if (from !== to) {
-          const [id] = doorBetween(room, from, to);
-          actual.add(id);
-        }
-        if (!seen.has(next.join())) { seen.add(next.join()); reachable.push(next); }
-      }
-    }
-    const expected = Object.keys(room.doors).filter((id) => id !== shortcut || open.has(id));
-    assert.deepEqual(actual, new Set(expected));
-    for (const item of [...Object.values(objects), ...Object.values(room.containers)]) assert.ok(seen.has(item.at.join()), item.title);
-    for (const [x, y] of Object.values(room.furniture)) assert.equal(isWalkable(room, x, y, open), false);
-  }
-  assert.equal(isWalkable(room, 10, 7), false);
-  assert.equal(isWalkable(room, 16, 9), false);
-});
-
-test("初始只有臥室可見，走廊入口逐步更新，揭露只扣一次且永久保留", () => {
-  const game = openGame();
+test("01 自由穿越六室及來回走動，自然揭露迷霧，碰撞和免費捷徑保留", () => {
+  const game = play();
   assert.deepEqual([...game.state.discoveredRooms], ["A"]);
   assert.equal(game.discoveryOf("B"), Discovery.FRONTIER);
-  assert.equal(game.discoveryOf("D"), Discovery.UNDISCOVERED);
-  assert.equal(game.isRevealed("OBJ_RECEIPT"), false);
-  assert.equal(game.move([1, 1]), "direction");
-  walk(game, [], [11, 6]);
-  assert.equal(game.state.movementRemaining, 2);
-  assert.equal(game.move([0, 1]), null);
-  assert.deepEqual([...game.state.discoveredRooms], ["A", "B"]);
-  assert.equal(game.state.movementRemaining, 1);
-  assert.equal(game.discoveryOf("C"), Discovery.FRONTIER);
   assert.equal(game.discoveryOf("E"), Discovery.UNDISCOVERED);
-  assert.equal(game.move([0, 1]), null);
-  assert.equal(game.state.movementRemaining, 1);
-  walk(game, ["A"], [11, 6]);
-  assert.equal(game.state.movementRemaining, 0);
-  assert.equal(game.move([0, 1]), "movement");
-  assert.equal(game.move([0, 1]), "movement");
-  assert.equal(game.discoveryOf("B"), Discovery.DISCOVERED);
-  assert.equal(game.state.ap, 5);
-});
-
-test("合併日記與草稿只付一次 AP，免費開抽屜與重讀不恢復跨區額度", () => {
-  const game = openGame();
-  const id = "OBJ_DIARY";
-  assert.equal(game.isRevealed(id), false);
-  walk(game, ["B", "A"], ch01.objects[id].at);
-  assert.equal(game.state.movementRemaining, 0);
-  assert.equal(game.openContainer("NODE_DRAWER"), true);
-  assert.equal(game.openContainer("NODE_DRAWER"), true);
-  assert.equal(game.isRevealed(id), true);
-  assert.equal(game.state.ap, 5);
-  assert.equal(game.state.movementRemaining, 0);
-  const paid = Object.values(ch01.objects).filter((object) => object.cost);
-  assert.equal(paid.length, 7);
-  assert.equal(paid.reduce((total, object) => total + object.cost, 0), 8);
-  buy(game, id);
-  assert.deepEqual([...game.state.inventory], ["M_DIARY", "R_EYE_MASK"]);
-  assert.equal(game.state.memoryCount, 1);
-  assert.equal(game.state.ap, 3);
-  assert.equal(game.explore(id), false);
-  assert.equal(game.state.memoryCount, 1);
-});
-
-test("點數不足時可免費查看，但不能支付 2 AP 或讓 AP 變負數", () => {
-  const game = openGame({ ...ch01, initialAP: 1 });
-  walk(game, [], ch01.objects.OBJ_DIARY.at);
-  assert.equal(game.openContainer("NODE_DRAWER"), true);
-  assert.equal(game.explorationProblem("OBJ_DIARY"), "ap");
-  assert.equal(game.explore("OBJ_DIARY"), false);
-  assert.equal(game.state.ap, 1);
-  assert.equal(game.state.memoryCount, 0);
-});
-
-test("側門初始阻擋，1 AP 開啟並重設額度，但不計入付費物件", () => {
-  const game = openGame();
-  walk(game, ["B"], ch01.room.doors[shortcut].at.B);
+  assert.equal(isWalkable(room, 10, 3), false);
+  assert.equal(isWalkable(room, 16, 9), false);
+  walk(game, room.doors[shortcut].at.B);
   assert.equal(game.move([1, 0]), "shortcut");
   assert.equal(game.openShortcut(shortcut), true);
   assert.equal(game.openShortcut(shortcut), false);
-  assert.equal(game.state.ap, 4);
-  assert.equal(game.state.paidExploreCount, 0);
-  assert.equal(game.state.movementRemaining, 2);
-  assert.equal(zoneDistances(ch01.room, "A", game.state.openShortcuts).get("E"), 2);
-  walk(game, ["E"]);
-  assert.equal(game.state.movementLog.at(-1).shortcut, shortcut);
-  assert.equal(game.state.movementRemaining, 1);
+  walk(game, objects.OBJ_BAG.at);
+  walk(game, objects.OBJ_MEDKIT.at);
+  walk(game, room.start);
+  walk(game, objects.NODE_TABLE.at);
+  walk(game, objects.OBJ_MOTHER.at);
+  assert.deepEqual([...game.state.discoveredRooms].sort(), ["A", "B", "C", "D", "E", "F"]);
+  assert.equal(game.state.deepRemaining, 2);
+  assert.equal(game.state.phase, Phase.EXPLORATION);
 });
 
-test("沒有可付費探索路線時會先觸發備用十字路口", () => {
-  const game = openGame({ ...ch01, initialAP: 2, objects: { OBJ_BAG: { ...ch01.objects.OBJ_BAG, cost: 2 } } });
-  assert.equal(game.state.paidExploreCount, 0);
-  assert.equal(game.canChooseCrossroads("REPLY"), true);
-  cross(game);
-  assert.equal(game.state.shiftReason, "unaffordable");
-  assert.equal(game.state.spentAP, 0);
-  scenario(game, "A");
+test("02 日記、照片、醫藥櫃、收據及耳機免費並保留原資訊", () => {
+  const game = play();
+  for (const id of ["OBJ_DIARY", "OBJ_PHOTO", "OBJ_MEDKIT", "OBJ_RECEIPT", "OBJ_HEADPHONE"]) {
+    assert.ok(inspect(game, id).added.length);
+    assert.deepEqual(inspect(game, id).added, []);
+  }
+  assert.equal(game.state.owned.size, 6);
+  assert.equal(game.state.deepRemaining, 2);
+  assert.equal(game.state.phase, Phase.EXPLORATION);
 });
 
-test("額外移動花 1 AP；若已無 AP，十字路口只可選免費選項", () => {
-  const explorer = openGame({ ...ch01, initialAP: 3, objects: { OBJ_BAG: { ...ch01.objects.OBJ_BAG, cost: 2 }, OBJ_PHONE: ch01.objects.OBJ_PHONE } });
-  walk(explorer, ["B", "D"]);
-  assert.equal(explorer.canReplanMovement(), true);
-  assert.equal(explorer.replanMovement(), true);
-  assert.equal(explorer.state.movementAP, 1);
-  assert.equal(explorer.state.paidExploreCount, 0);
-  buy(explorer, "OBJ_BAG", ["E", "F"]);
-  assert.equal(explorer.canChooseCrossroads("REPLY"), false);
-  cross(explorer);
-  assert.equal(explorer.state.shiftReason, "ap");
-  scenario(explorer, "F");
+test("03 抽屜開啟並移開筆盒後才能取得充電線，場景進度保留", () => {
+  const game = play();
+  scene(game, "NODE_DRAWER");
+  assert.equal(game.interactScene("cable").ok, false);
+  hotspot(game, "handle");
+  assert.equal(game.interactScene("cable").ok, false);
+  hotspot(game, "case");
+  assert.ok(game.leaveScene());
+  scene(game, "NODE_DRAWER");
+  assert.equal(game.flag("pencilCaseMoved"), true);
+  hotspot(game, "cable");
+  assert.ok(game.has("ITEM_CHARGER"));
+  assert.equal(game.interactScene("cable").ok, false);
+  assert.equal(game.state.owned.size, 1);
 });
 
-test("兩份記憶與第二次探索同時發生時，先顯示十字路口再轉折", () => {
-  const game = openGame();
-  buy(game, "OBJ_DIARY");
-  buy(game, "OBJ_PHOTO", ["B"]);
-  assert.equal(game.state.phase, Phase.CROSSROADS);
-  assert.equal(game.state.memoryCount, 2);
-  assert.equal(game.state.memoryShiftTriggered, false);
-  assert.equal(game.state.ap, 2);
+test("04 手機需要選用充電線，亮屏後讀摘要才能取得基本資訊", () => {
+  const game = play();
+  scene(game, "OBJ_PHONE");
+  assert.equal(game.interactScene("charge", "ITEM_CHARGER").ok, false);
+  assert.equal(game.interactScene("records").ok, false);
+  game.leaveScene();
+  cable(game);
+  scene(game, "OBJ_PHONE");
+  assert.equal(game.interactScene("charge").ok, false);
+  hotspot(game, "charge", "ITEM_CHARGER");
+  assert.equal(game.has("I_PHONE_NOTICE"), false);
+  hotspot(game, "records");
+  assert.equal(game.has("I_PHONE_NOTICE") && game.has("I_PHONE_INJURY"), true);
+  game.leaveScene();
+  walk(game, objects.OBJ_PHOTO.at);
+  assert.ok(game.openScene("phone", true));
+  assert.ok(game.flag("phoneOn"));
+  assert.deepEqual(hotspot(game, "records").added ?? [], []);
+  assert.equal(game.state.deepRemaining, 2);
+});
+
+test("05 書包及餐桌各有兩片碎片，遮擋與夾層防止提前或重複取得", () => {
+  const game = play();
+  scene(game, "OBJ_BAG");
+  assert.equal(game.interactScene("fragmentA").ok, false);
+  hotspot(game, "unzip");
+  assert.equal(game.interactScene("fragmentB").ok, false);
+  game.leaveScene();
+  bag(game);
+  assert.deepEqual([...game.state.owned], ["FRAGMENT_A", "FRAGMENT_B"]);
+  table(game);
+  assert.equal(game.state.owned.size, 4);
+  assert.equal(game.interactScene("fragmentC").ok, false);
+  assert.equal(game.state.deepRemaining, 2);
+});
+
+test("06 可以拼兩片碎片，但完整通知單仍須等到四片", () => {
+  const game = play();
+  bag(game);
+  scene(game, "NODE_TABLE");
+  hotspot(game, "board");
+  solve(game, "FRAGMENT_A");
+  solve(game, "FRAGMENT_B");
+  assert.equal(place(game, "FRAGMENT_C").ok, false);
+  assert.equal(game.has("I_CLUB_SCHEDULE"), false);
+});
+
+test("07 四片方向或位置有誤不吸附完成，重設不用資源", () => {
+  const game = play();
+  bag(game);
+  table(game);
+  const [x, y] = puzzle.pieces.FRAGMENT_A.center.map((coord, i) => coord + puzzle.origin[i]);
+  assert.ok(place(game, "FRAGMENT_A", [x, y]).ok);
+  assert.equal(game.pieces.FRAGMENT_A.snapped, false);
+  assert.ok(place(game, "FRAGMENT_D", [170, 162]).ok);
+  assert.equal(game.pieces.FRAGMENT_D.snapped, false);
+  assert.equal(game.has("I_CLUB_SCHEDULE"), false);
+  assert.equal(game.state.deepRemaining, 2);
+  assert.ok(game.resetPieces().ok);
+  assert.equal(game.pieces.FRAGMENT_A.angle, 90);
+  assert.equal(game.pieces.FRAGMENT_D.x, puzzle.pieces.FRAGMENT_D.start[0]);
+});
+
+test("08 四片在正確位置及方向後，出現單一可重讀通知單", () => {
+  const game = play();
+  club(game);
+  assert.ok(game.state.owned.has("I_CLUB_SCHEDULE"));
+  assert.equal(game.state.owned.size, 5);
+  scene(game, "NODE_TABLE");
+  assert.ok(hotspot(game, "board").ok);
+  assert.equal(place(game, "FRAGMENT_A").ok, false);
+  assert.equal(game.resetPieces().ok, false);
+});
+
+test("09 未完成的碎片位置、角度與吸附跨場景保留", () => {
+  const game = play();
+  table(game);
+  solve(game, "FRAGMENT_C");
+  assert.ok(game.placePiece("FRAGMENT_D", 720, 320, true).ok);
+  const saved = structuredClone(game.pieces);
+  game.leaveScene();
+  bag(game);
+  scene(game, "NODE_TABLE");
+  assert.deepEqual(game.pieces, saved);
+});
+
+test("10 兩次深入調查耗盡後停用，普通探索繼續", () => {
+  const game = play();
+  inspect(game, "OBJ_DIARY");
+  assert.ok(game.investigateDeep("DEEP_DIARY").ok);
+  inspect(game, "OBJ_RECEIPT");
+  assert.ok(game.investigateDeep("DEEP_CLINIC").ok);
+  phone(game);
+  assert.ok(game.openScene("phone"));
+  assert.match(game.investigateDeep("DEEP_PHONE").message, /用完/);
+  assert.equal(game.state.deepRemaining, 0);
+  game.leaveScene();
+  inspect(game, "OBJ_PHOTO");
+  assert.equal(game.state.phase, Phase.EXPLORATION);
+});
+
+test("11 已完成的深入資訊可重讀，無法再扣除資源", () => {
+  const game = play();
+  inspect(game, "OBJ_DIARY");
+  assert.ok(game.investigateDeep("DEEP_DIARY").ok);
+  assert.match(game.investigateDeep("DEEP_DIARY").message, /已經完成/);
+  assert.ok(ch01.records.D_DIARY_NEED.lines.length);
+  assert.equal(game.state.deepRemaining, 1);
+});
+
+test("12 正式回覆擇一，可延後並由可用手機再回覆", () => {
+  for (const id of ["PERSPECTIVE", "SUPPORT"]) {
+    const game = play();
+    phone(game);
+    assert.equal(game.crossroadsPending, true);
+    walk(game, objects.OBJ_PHOTO.at);
+    assert.ok(game.openScene("phone", true));
+    const reward = ch01.crossroads.choices[id].reward;
+    assert.ok(game.chooseCrossroads(id).ok);
+    assert.ok(game.has(reward));
+    assert.equal(game.crossroadsPending, false);
+    assert.equal(game.chooseCrossroads(id === "SUPPORT" ? "PERSPECTIVE" : "SUPPORT").ok, false);
+    assert.equal(game.state.deepRemaining, 2);
+  }
+});
+
+test("13 重要資訊只解鎖邀請，回到媽媽身邊才開始 Memory Shift", () => {
+  const game = play();
+  assert.equal(inspect(game, "OBJ_DIARY").invited, true);
+  assert.equal(inspect(game, "OBJ_RECEIPT").invited, false);
+  assert.equal(game.state.phase, Phase.EXPLORATION);
+  assert.equal(game.startDialogue(), false);
+  walk(game, objects.OBJ_MOTHER.at);
+  assert.ok(game.offerMother());
+  assert.equal(game.state.phase, Phase.EXPLORATION);
+  assert.ok(game.startDialogue());
+  assert.equal(game.state.phase, Phase.MEMORY_SHIFT);
+  assert.ok(game.enterDialogue());
+  assert.ok(game.state.owned.has("I_DIARY_FEELING"));
+  assert.equal(game.conversation.number, 1);
+});
+
+test("14 沒有取得任一資訊，也可從客廳主動開始", () => {
+  const game = startTalk(play());
+  assert.deepEqual(responseIds(game), ["R1_B", "R1_A"]);
+  assert.equal(game.state.owned.size, 0);
+  assert.equal(game.state.view, View.DIALOGUE);
+});
+
+test("15 每個主題追問一次，取得情境資訊而不提交正式回應", () => {
+  const game = startTalk(play());
+  assert.ok(game.speak("press", null, "R1_SCHEDULE"));
+  assert.equal(game.speak("press", null, "R1_SCHEDULE"), false);
+  assert.ok(game.has("C_MOTHER_SCHEDULE"));
+  assert.equal(game.conversation.number, 1);
+  assert.equal(game.conversation.canPress, false);
+  assert.equal(game.conversation.committed, null);
+  assert.equal(reached(game).size, 0);
+});
+
+test("16 R1 正確出示通知單後仍可用另一項資訊正式回應", () => {
+  const game = play();
+  phone(game);
+  club(game);
+  startTalk(game);
+  assert.ok(game.speak("present", "I_CLUB_SCHEDULE", game.conversation.id));
+  assert.ok(reached(game).has("G_SCHEDULE"));
+  assert.equal(game.conversation.canPresent, false);
+  say(game, "R1_C");
+  assert.ok(reached(game).has("G_NOTICE"));
+});
+
+test("17 R2 錯誤證據用掉出示機會，收據正式回應仍可澄清", () => {
+  const game = play();
+  club(game);
+  inspect(game, "OBJ_RECEIPT");
+  startTalk(game);
+  say(game, "R1_D");
+  const { id } = game.conversation;
+  assert.ok(game.speak("present", "I_CLUB_SCHEDULE", id));
+  assert.match(game.conversation.notes[0].feedback, /傷口/);
+  assert.equal(reached(game).has("G_TREATMENT"), false);
+  assert.equal(game.speak("present", "I_CLINIC_TREATMENT", id), false);
+  say(game, "R2_C");
+  assert.ok(reached(game).has("G_TREATMENT"));
+});
+
+test("18 查閱資訊和未正式選擇不會使用 Present，未取得不可出示", () => {
+  const game = startTalk(play());
+  assert.ok(game.conversation.canPresent);
+  assert.equal(game.speak("present", "I_CLUB_SCHEDULE", game.conversation.id), false);
+  assert.ok(game.conversation.canPresent);
+  assert.equal(game.conversation.notes.length, 0);
+});
+
+test("19 行程 Combo 同時需要手機及完整通知單", () => {
+  for (const [hasPhone, hasClub] of [[true, false], [false, true], [true, true]]) {
+    const game = play();
+    if (hasPhone) phone(game);
+    if (hasClub) club(game);
+    startTalk(game);
+    assert.equal(responseIds(game).includes("R1_E"), hasPhone && hasClub);
+  }
+});
+
+test("20 真實的活動資料與打算就醫不等於完成處置，行程 Combo 也無法代替感受", () => {
+  const game = play();
+  phone(game);
+  club(game);
+  startTalk(game);
+  say(game, "R1_E");
+  assert.ok(game.speak("present", "I_PHONE_INJURY", game.conversation.id));
+  say(game, "R2_D");
+  say(game, "R3_G");
+  assert.deepEqual([...reached(game)].sort(), ["G_NOTICE", "G_SCHEDULE"]);
+});
+
+test("21 無日記也能表達感受或提出暫停", () => {
+  for (const response of ["R3_B", "R3_C"]) {
+    const game = startTalk(play());
+    say(say(say(game, "R1_A"), "R2_A"), response);
+    assert.ok(reached(game).has("G_FEELING"));
+    assert.equal(reached(game).has("G_NEXT_STEP"), false);
+    assert.equal(game.conversation.opening.includes("歇一歇"), response === "R3_C");
+  }
+});
+
+test("22 R2 補查收據，每個正式目標只扣一次並解鎖新回應", () => {
+  const game = startTalk(play());
+  say(game, "R1_A");
+  assert.equal(responseIds(game).includes("R2_C"), false);
+  assert.ok(game.startInvestigation("clinic"));
+  assert.ok(inspect(game, "OBJ_RECEIPT").completed);
+  assert.equal(game.state.investigationRemaining, 1);
+  assert.equal(inspect(game, "OBJ_RECEIPT").added.length, 0);
+  assert.ok(game.leaveInvestigation());
+  assert.equal(game.conversation.id, "R2_TREATMENT");
+  assert.ok(responseIds(game).includes("R2_C"));
+});
+
+test("23 補查手機涵蓋充電線和亮屏，讀完才正式入包且朋友另選目標", () => {
+  const game = startTalk(play());
+  assert.ok(game.startInvestigation("phone"));
+  cable(game);
+  scene(game, "OBJ_PHONE");
+  hotspot(game, "charge", "ITEM_CHARGER");
+  assert.equal(game.state.owned.size, 0);
+  assert.equal(game.state.investigationRemaining, 2);
+  hotspot(game, "records");
+  assert.ok(game.state.owned.has("I_PHONE_INJURY"));
+  assert.ok(game.crossroadsPending);
+  assert.equal(game.state.crossroadsChoice, null);
+  assert.equal(game.chooseCrossroads("SUPPORT").ok, false);
+  assert.equal(game.state.investigationRemaining, 1);
+  game.leaveScene();
+  game.leaveInvestigation();
+  assert.ok(game.startInvestigation("friend"));
+  assert.ok(game.openScene("phone", true));
+  assert.ok(game.chooseCrossroads("SUPPORT").ok);
+  assert.equal(game.state.investigationRemaining, 0);
+  assert.equal(game.state.deepRemaining, 2);
+});
+
+test("24 多碎片補查涵蓋書包和餐桌，拼接完成才扣除一次", () => {
+  const game = startTalk(play());
+  assert.ok(game.startInvestigation("club"));
+  table(game);
+  solve(game, "FRAGMENT_C");
+  game.leaveScene();
+  assert.equal(game.state.investigationRemaining, 2);
+  assert.equal(game.state.owned.size, 0);
+  club(game);
+  assert.equal(game.state.investigationRemaining, 1);
+  assert.ok(game.state.owned.has("I_CLUB_SCHEDULE"));
+  assert.ok(game.leaveInvestigation());
+  assert.ok(responseIds(game).includes("R1_D"));
+});
+
+test("25 無關的新資訊不得入包，已取得的物件可重讀", () => {
+  const game = play();
+  inspect(game, "OBJ_PHOTO");
+  startTalk(game);
+  assert.ok(game.startInvestigation("clinic"));
+  walk(game, objects.OBJ_DIARY.at);
+  assert.match(game.inspectObject("OBJ_DIARY").message, /不是目前的調查目標/);
+  assert.equal(game.has("I_DIARY_FEELING"), false);
+  assert.equal(inspect(game, "OBJ_PHOTO").added.length, 0);
+  assert.equal(game.state.investigationRemaining, 2);
+});
+
+test("26 取消保留同目標暫存，不會借給其他調查或對話", () => {
+  const game = startTalk(play());
+  assert.ok(game.startInvestigation("phone"));
+  cable(game);
+  assert.ok(game.has("ITEM_CHARGER"));
+  assert.equal(game.state.owned.has("ITEM_CHARGER"), false);
+  assert.ok(game.leaveInvestigation());
+  assert.equal(game.has("ITEM_CHARGER"), false);
+  assert.equal(game.state.investigationRemaining, 2);
+  assert.ok(game.startInvestigation("club"));
+  bag(game);
+  assert.ok(game.leaveInvestigation());
+  assert.equal(game.has("FRAGMENT_A"), false);
+  assert.ok(game.startInvestigation("phone"));
+  assert.ok(game.has("ITEM_CHARGER"));
+  assert.equal(game.has("FRAGMENT_A"), false);
+  phone(game);
+  assert.ok(game.leaveInvestigation());
+  assert.ok(game.startInvestigation("club"));
+  assert.ok(game.has("FRAGMENT_A") && game.has("FRAGMENT_B"));
+  assert.equal(game.state.investigationRemaining, 1);
+});
+
+test("27 補查深入來源需有原始資訊，成功同時使用兩種各一次", () => {
+  const game = play();
+  inspect(game, "OBJ_RECEIPT");
+  startTalk(game);
+  assert.equal(game.startInvestigation("DEEP_DIARY"), false);
+  assert.ok(game.startInvestigation("DEEP_CLINIC"));
+  assert.equal(game.investigateDeep("DEEP_CLINIC").ok, false);
+  walk(game, objects.OBJ_RECEIPT.at);
+  assert.ok(game.investigateDeep("DEEP_CLINIC").completed);
+  assert.equal(game.state.deepRemaining, 1);
+  assert.equal(game.state.investigationRemaining, 1);
+  assert.ok(game.leaveInvestigation());
+  assert.ok(game.has("D_CLINIC_CARE"));
+});
+
+test("28 返回原輪次保留 Press、Present 和成果，讀取新資料後更新選項", () => {
+  const game = play();
+  phone(game);
+  startTalk(game);
+  assert.ok(game.speak("press", null, game.conversation.id));
+  assert.ok(game.speak("present", "I_PHONE_NOTICE", game.conversation.id));
   const origin = game.state.position;
-  cross(game, "REPLY");
-  assert.equal(game.state.shiftReason, "memory");
-  assert.equal(game.state.ap, 0);
-  assert.equal(game.state.spentAP, 4);
-  scenario(game, "B");
+  assert.ok(game.startInvestigation("club"));
+  club(game);
+  assert.ok(game.leaveInvestigation());
   assert.equal(game.state.position, origin);
-  assert.ok(game.state.openContainers.has("NODE_DRAWER"));
-  assert.ok(game.state.inventory.has("I_FRIEND_TIME"));
-  assert.equal(game.chooseCrossroads("LATER"), false);
-  assert.equal(game.enterScenario(), false);
+  assert.equal(game.conversation.id, "R1_SCHEDULE");
+  assert.equal(game.conversation.canPress, false);
+  assert.equal(game.conversation.canPresent, false);
+  assert.equal(game.conversation.notes.length, 2);
+  assert.ok(reached(game).has("G_NOTICE"));
+  assert.ok(responseIds(game).includes("R1_E"));
+  assert.equal(game.conversation.committed, null);
 });
 
-test("兩個十字路口選項分別確認 20:00 或保留 AP，且不恢復移動", () => {
-  const paid = supportRoute();
-  const later = supportRoute("LATER");
-  assert.equal(paid.state.spentAP, 5);
-  assert.equal(later.state.spentAP, 4);
-  assert.ok(paid.state.inventory.has("I_FRIEND_TIME"));
-  assert.equal(later.state.inventory.has("I_FRIEND_TIME"), false);
-  assert.equal(later.state.shiftReason, "memory");
-});
-
-test("從兩份記憶提前轉折，探索背包原樣帶入，移動、捷徑與付費搜查在第二階段停止", () => {
-  const game = openGame();
-  buy(game, "OBJ_DIARY");
-  buy(game, "OBJ_PHOTO", ["B"]);
-  cross(game);
-  scenario(game, "B");
-  assert.deepEqual([...game.state.inventory], ["M_DIARY", "R_EYE_MASK", "M_PHOTO"]);
-  assert.deepEqual(game.situationView.resources.map(({ id }) => id), ["diary", "photo", "mask"]);
-  const position = game.state.position;
-  assert.equal(game.move([0, 1]), "unavailable");
-  assert.equal(game.explore("OBJ_PHONE"), false);
-  assert.equal(game.openShortcut(shortcut), false);
-  assert.equal(game.state.position, position);
-  assert.match(game.situationView.actions.find(({ id }) => id === "reserve").reason, /訊息/);
-
-  act(game, "write", null, "bedroom");
-  assert.ok(game.state.inventory.has("TASK_NOTE_CH01"));
-  assert.equal(game.situationView.resources.find(({ id }) => id === "note").type, "task");
-  assert.equal(game.situationView.result.objectiveResult, "partial");
-  act(game, "deliver", null, "entry");
-  assert.equal(game.state.inventory.has("TASK_NOTE_CH01"), false);
-  assert.equal(game.situationView.result.objectiveResult, "completed");
-  assert.ok(game.situationView.actions.some(({ id, reason }) => id === "follow" && !reason));
-  const complete = act(game, "follow", null, "living");
-  assert.deepEqual(earned(complete), ["exchange"]);
-  assert.equal(game.takeAction("reflect", null, 4).ok, false);
-  assert.equal(game.finishStrategy(), true);
-  assert.equal(game.state.phase, Phase.ENDING);
-  assert.deepEqual(game.state.position, ch01.ending.at);
-  assert.equal(game.finishStrategy(), false);
-  assert.equal(game.memoryRecord().memoryId, "MEMORY_CH01");
-  assert.equal(game.memoryRecord().roundsUsed, 3);
-  game.finishEnding();
-  assert.equal(game.state.phase, Phase.RESULT);
-});
-
-test("確認過的朋友時段開出不用寫紙條的路線，錯過第一回合便不能補做", () => {
-  const game = supportRoute();
-  const first = act(game, "friend", null, "phone");
-  assert.equal(first.latest.speaker, "朋友");
-  assert.equal(game.state.situation.facts.rehearsal, "question");
-  assert.equal(first.actions.some(({ id }) => id === "friend"), false);
-  const before = game.state.situation;
-  assert.equal(game.takeAction("reserve", null, 2).ok, false);
-  assert.equal(game.state.situation, before);
-  const after = act(game, "express", null, "living");
-  assert.equal(after.result.objectiveResult, "completed");
-  assert.ok(after.actions.some(({ id }) => id === "follow"));
-  assert.deepEqual(earned(act(game, "follow")), ["exchange", "request"]);
-  assert.equal(game.situationView.result.combo, null);
-  assert.equal(game.state.inventory.has("I_FRIEND_TIME"), true);
-
-  const late = supportRoute();
-  act(late, "reflect");
-  assert.match(late.takeAction("friend", null, 2).reason, /20:00/);
-  const unconfirmed = supportRoute("LATER");
-  assert.match(unconfirmed.takeAction("friend", null, 1).reason, /還沒有.*確認/);
-  assert.equal(unconfirmed.situationView.remaining, 3);
-});
-
-test("出門前預約、回家時以證據釐清、休息前具體表達，解出特殊行動連鎖", () => {
-  for (const [evidence, fact] of [["receipt", "care"], ["phone", "notice"]]) {
-    const game = eventRoute();
-    const route = game.state.position;
-    assert.match(game.chapter.objects.OBJ_PHONE.lines.join(), /九點我可以留十分鐘/);
-    assert.equal(game.situationView.result.combo, null);
-    assert.match(game.takeAction("express", "photo", 1).reason, /20:30/);
-    act(game, "reserve", null, "entry");
-    const afterEvidence = act(game, "clarify", evidence, "living");
-    assert.equal(game.state.situation.facts.fact, fact);
-    assert.deepEqual(earned(afterEvidence), ["clarified"]);
-    assert.equal(afterEvidence.result.combo, null);
-    assert.match(afterEvidence.situation, /留了約好的十分鐘/);
-    assert.equal(afterEvidence.actions.find(({ id }) => id === "express").reason, null);
-    const final = act(game, "express", "photo");
-    assert.equal(final.result.objectiveResult, "completed");
-    assert.deepEqual(earned(final), ["clarified", "exchange", "request"]);
-    assert.equal(final.result.combo.id, "COMBO_MAKE_TIME");
-    assert.match(final.result.combo.explanation, evidence === "receipt" ? /收據/ : /手機紀錄/);
-    assert.equal(game.state.position, route);
-    assert.ok(game.state.inventory.has("E_RECEIPT"));
-    assert.ok(game.state.inventory.has("M_PHOTO"));
+test("29 兩次目標完成後不再開啟補充調查，正式回應正常", () => {
+  const game = startTalk(play());
+  for (const [target, object] of [["clinic", "OBJ_RECEIPT"], ["diary", "OBJ_DIARY"]]) {
+    assert.ok(game.startInvestigation(target));
+    assert.ok(inspect(game, object).completed);
+    game.leaveInvestigation();
   }
+  assert.equal(game.state.investigationRemaining, 0);
+  assert.deepEqual(game.investigationTargets(), []);
+  assert.equal(game.startInvestigation("club"), false);
+  assert.ok(say(game, "R1_A"));
 });
 
-test("先說感受後澄清，或太晚才交付紙條，可達成主目標但失去雙向交流與特殊成果", () => {
-  const reverse = eventRoute();
-  act(reverse, "reserve");
-  act(reverse, "express", "photo");
-  const reversed = act(reverse, "clarify", "receipt");
-  assert.equal(reversed.result.objectiveResult, "completed");
-  assert.deepEqual(earned(reversed), ["clarified", "request"]);
-  assert.equal(reversed.result.combo, null);
-
-  const late = eventRoute();
-  act(late, "write");
-  const afterClarify = act(late, "clarify", "receipt");
-  assert.match(afterClarify.actions.find(({ id }) => id === "express").reason, /沒有約到/);
-  assert.equal(afterClarify.actions.some(({ id }) => id === "follow"), false);
-  const last = act(late, "deliver");
-  assert.equal(last.result.objectiveResult, "completed");
-  assert.deepEqual(earned(last), ["clarified"]);
-  assert.match(last.result.unresolved.join(), /錯過讀完之後再聊一回合/);
-  assert.equal(last.result.combo, null);
-  assert.equal(late.takeAction("follow", null, 4).ok, false);
+test("30 第四輪僅能補一項指定的遺漏，正式提交後不能再補另一項", () => {
+  const game = play();
+  inspect(game, "OBJ_DIARY");
+  assert.ok(game.investigateDeep("DEEP_DIARY").ok);
+  inspect(game, "OBJ_RECEIPT");
+  assert.ok(game.investigateDeep("DEEP_CLINIC").ok);
+  startTalk(game);
+  say(say(say(game, "R1_A"), "R2_A"), "R3_A");
+  assert.ok(responseIds(game).includes("R4_REPAIR_TREATMENT"));
+  assert.ok(game.speak("respond", "R4_REPAIR_FEELING", game.conversation.id));
+  assert.equal(game.speak("respond", "R4_REPAIR_TREATMENT", game.conversation.id), false);
+  assert.deepEqual([...reached(game)].sort(), ["G_FEELING", "G_NEXT_STEP"]);
 });
 
-test("眼罩或耳機可改變續談的可執行性，未出示證據也不能把書包行程當作就醫證明", () => {
-  for (const aid of [null, "music"]) {
-    const game = eventRoute();
-    act(game, "reflect", aid, "rest");
-    const reply = act(game, "express");
-    assert.equal(reply.actions.some(({ id }) => id === "follow"), Boolean(aid));
-    assert.deepEqual(earned(reply), ["request"]);
-  }
-  const game = eventRoute();
-  act(game, "reserve");
-  const bag = act(game, "clarify", "bag");
-  assert.equal(game.state.situation.facts.fact, "timeline");
-  assert.deepEqual(earned(bag), []);
-  const last = act(game, "express", "photo");
-  assert.equal(last.result.objectiveResult, "completed");
-  assert.deepEqual(earned(last), ["request"]);
-  assert.equal(last.result.combo, null);
+test("31 不用深入調查與補查也能取得五項成果及章末記憶", () => {
+  const game = play();
+  phone(game);
+  club(game);
+  inspect(game, "OBJ_RECEIPT");
+  startTalk(game);
+  const record = end(noDeep(game));
+  assert.equal(record.objectiveResult, "completed");
+  assert.equal(record.goals.filter((goal) => goal.reached).length, 5);
+  assert.equal(record.deepUsed, 0);
+  assert.equal(record.investigationUsed, 0);
+  assert.equal(record.memoryId, "MEMORY_CH01");
 });
 
-test("取消或過期的確認、已做過的行動及不相容物品都不會扣除回合或複製紙條", () => {
-  const game = eventRoute();
-  const initial = game.state.situation;
-  assert.equal(game.takeAction("write", "diary", 1).ok, false);
-  assert.equal(game.takeAction("write", "receipt", 1).ok, false);
-  assert.equal(game.takeAction("write", ["photo", "receipt"], 1).ok, false);
-  assert.equal(game.takeAction("__proto__", null, 1).ok, false);
-  assert.equal(game.takeAction("deliver", null, 1).ok, false);
-  assert.equal(game.state.situation, initial);
-  assert.equal(game.situationView.remaining, 3);
-  const after = act(game, "write", "photo");
-  const note = after.resources.find(({ id }) => id === "note");
-  assert.match(note.lines.join(), /像以前那樣/);
-  const saved = game.state.situation;
-  assert.match(game.takeAction("write", "photo", 1).reason, /時間已經前進/);
-  assert.match(game.takeAction("reflect", null, 1).reason, /時間已經前進/);
-  assert.match(game.takeAction("write", "photo", 2).reason, /已經做過/);
-  assert.equal(game.state.situation, saved);
-  assert.equal(game.situationView.remaining, 2);
-  assert.equal(after.resources.filter(({ id }) => id === "note").length, 1);
+test("32 手機加深入日記，靠兩次補查與 R4 補救可達成五項成果", () => {
+  const game = play();
+  phone(game);
+  inspect(game, "OBJ_DIARY");
+  assert.ok(game.investigateDeep("DEEP_DIARY").ok);
+  startTalk(game);
+  assert.ok(game.startInvestigation("club"));
+  club(game);
+  game.leaveInvestigation();
+  say(game, "R1_E");
+  assert.ok(game.startInvestigation("clinic"));
+  inspect(game, "OBJ_RECEIPT");
+  game.leaveInvestigation();
+  say(say(say(game, "R2_C"), "R3_G"), "R4_REPAIR_FEELING");
+  const record = end(game);
+  assert.equal(record.objectiveResult, "completed");
+  assert.equal(record.deepUsed, 1);
+  assert.equal(record.investigationUsed, 2);
 });
 
-test("保留未交付紙條為部分完成，零行動為未完成，都進入共同結局並能重玩", () => {
-  const game = eventRoute();
-  act(game, "reflect");
-  act(game, "clarify", "receipt");
-  const result = act(game, "write");
-  assert.equal(result.result.objectiveResult, "partial");
-  assert.deepEqual(earned(result), ["clarified"]);
-  assert.match(result.result.unresolved.join(), /休息前才把紙條寫好/);
-  assert.equal(game.finishStrategy(), true);
-  assert.equal(game.memoryRecord().objectiveResult, "partial");
-  assert.equal(game.takeAction("deliver", null, 4).ok, false);
-  game.finishEnding();
-  const empty = eventRoute();
-  assert.equal(empty.finishStrategy(), true);
-  assert.equal(empty.memoryRecord().objectiveResult, "incomplete");
-  empty.finishEnding();
-  assert.equal(empty.start(), true);
-  assert.equal(empty.state.situation, null);
-  assert.equal(empty.state.ap, 5);
-  assert.equal(empty.state.inventory.size, 0);
+test("33 無準備玩家能以基本感受和安排走到部分完成", () => {
+  const game = startTalk(play());
+  const record = end(say(say(say(say(game, "R1_A"), "R2_A"), "R3_B"), "R4_B"));
+  assert.equal(record.objectiveResult, "partial");
+  assert.deepEqual(record.goals.filter((goal) => goal.reached).map((goal) => goal.id), ["G_FEELING", "G_NEXT_STEP"]);
 });
 
-test("同一傳承欄位可讀舊紀錄，本次保存單一記憶，儲存失敗時保留本頁紀錄", () => {
-  const game = supportRoute();
-  assert.equal(game.finishStrategy(), true);
-  const record = game.memoryRecord();
+test("34 未成立任何成果仍進共同結局並保存傾聽記憶", () => {
+  const game = startTalk(play());
+  const record = end(say(say(say(say(game, "R1_A"), "R2_A"), "R3_A"), "R4_A"));
+  assert.equal(record.objectiveResult, "incomplete");
+  assert.equal(record.memoryId, "MEMORY_CH01");
+});
+
+test("35 提前結束保留已成立的成果，不自動補發或觸發第二次", () => {
+  const game = play();
+  phone(game);
+  startTalk(game);
+  assert.ok(game.speak("present", "I_PHONE_NOTICE", game.conversation.id));
+  assert.ok(game.finishDialogue());
+  assert.equal(game.finishDialogue(), false);
+  const record = end(game);
+  assert.deepEqual(record.goals.filter((goal) => goal.reached).map((goal) => goal.id), ["G_NOTICE"]);
+});
+
+test("36 重玩清除現局，Legacy 載入既有摘要並於新結局更新", () => {
+  const game = play();
+  phone(game, "PERSPECTIVE");
+  startTalk(game);
+  game.finishDialogue();
+  const memory = end(game);
   const key = "the-unspoken-words.CH01.legacy";
-  const values = new Map([[key, JSON.stringify({ chapterId: "CH01", responseSummary: "上次的選擇" })]]);
-  const mock = () => ({ getItem: (id) => values.get(id), setItem: (id, value) => values.set(id, value) });
-  assert.deepEqual(createLegacyStore(ch01, mock).load(), { summary: "上次的選擇" });
-  const v24 = {
-    chapterId: "CH01", version: "2.4.0", memoryId: "MEMORY_CH01", objectiveResult: "partial",
-    note: { id: null, status: "partial", direction: "event" }, usedCombo: null, roundsUsed: 1, summary: "上次保存了部分內容。",
-  };
-  values.set(key, JSON.stringify(v24));
-  const store = createLegacyStore(ch01, mock);
-  assert.deepEqual(store.load(), v24);
-  const v25 = { ...v24, version: "2.5.0", summary: "上次在玄關留下紙條。" };
-  values.set(key, JSON.stringify(v25));
-  assert.deepEqual(createLegacyStore(ch01, mock).load(), v25);
-  assert.equal(store.save(record), true);
-  assert.equal(values.size, 1);
-  assert.deepEqual(createLegacyStore(ch01, mock).load(), record);
-  const blocked = createLegacyStore(ch01, () => { throw new Error("storage unavailable"); });
-  assert.equal(blocked.load(), null);
-  assert.equal(blocked.save(record), false);
-  assert.deepEqual(blocked.load(), record);
+  const old = { chapterId: "CH01", memoryId: "MEMORY_CH01", summary: "舊版記憶", roundsUsed: 3 };
+  const map = new Map([[key, JSON.stringify(old)]]);
+  const makeStore = () => createLegacyStore(ch01, () => ({ getItem: (id) => map.get(id), setItem: (id, value) => map.set(id, value) }));
+  assert.deepEqual(makeStore().load(), old);
+  assert.ok(makeStore().save(memory));
+  assert.deepEqual(makeStore().load(), JSON.parse(JSON.stringify(memory)));
+  assert.ok(game.start());
+  assert.equal(game.state.owned.size, 0);
+  assert.equal(game.state.crossroadsChoice, null);
+  assert.deepEqual(game.state.sceneFlags, {});
+  assert.equal(game.state.deepRemaining, 2);
+  assert.equal(game.state.investigationRemaining, 2);
+  assert.equal(game.state.dialogue, null);
+  assert.equal(game.state.pieces.FRAGMENT_A.angle, 90);
+});
+
+test("37 地圖輸入在特寫及對話暫停，退出特寫回到原位置", () => {
+  const game = play();
+  scene(game, "NODE_DRAWER");
+  const origin = game.state.position;
+  assert.equal(game.move([0, 1]), "unavailable");
+  assert.ok(game.leaveScene());
+  assert.equal(game.state.position, origin);
+  assert.equal(game.move([0, 1]), null);
+  startTalk(game);
+  assert.equal(game.move([1, 0]), "unavailable");
+});
+
+test("38 舊的 AP、移動額度及紙條狀態不在新版正常流程", () => {
+  const game = play();
+  phone(game);
+  inspect(game, "OBJ_PHOTO");
+  club(game);
+  assert.equal(game.state.phase, Phase.EXPLORATION);
+  for (const key of ["ap", "memoryCount", "movementRemaining", "situation"]) assert.equal(key in game.state, false);
+  assert.equal(game.state.owned.has("TASK_NOTE_CH01"), false);
+  startTalk(game);
+  assert.equal(game.conversation.total, 4);
+});
+
+test("39 四個深入方向任選兩個的六種組合都可進入共同結局", () => {
+  const ids = Object.keys(ch01.deep);
+  for (let i = 0; i < ids.length; i++) for (const second of ids.slice(i + 1)) {
+    const game = play();
+    phone(game, "SUPPORT");
+    club(game);
+    inspect(game, "OBJ_RECEIPT");
+    inspect(game, "OBJ_DIARY");
+    for (const id of [ids[i], second]) {
+      const source = ch01.deep[id];
+      if (source.closeUp) assert.ok(game.openScene("phone", true));
+      else walk(game, objects[source.object].at);
+      assert.ok(game.investigateDeep(id).ok);
+      if (source.closeUp) game.leaveScene();
+    }
+    assert.equal(end(noDeep(startTalk(game))).objectiveResult, "completed");
+  }
+});
+
+test("40 快速重複確認不能重複扣除、跳輪次或重複結算", () => {
+  const game = play();
+  inspect(game, "OBJ_DIARY");
+  assert.ok(game.investigateDeep("DEEP_DIARY").ok);
+  assert.equal(game.investigateDeep("DEEP_DIARY").ok, false);
+  assert.equal(game.state.deepRemaining, 1);
+  startTalk(game);
+  const first = game.conversation.id;
+  assert.ok(game.speak("respond", "R1_A", first));
+  assert.equal(game.speak("respond", "R1_A", first), false);
+  assert.ok(game.advance(first));
+  assert.equal(game.advance(first), false);
+  assert.equal(game.conversation.number, 2);
+  assert.ok(game.finishDialogue());
+  assert.equal(game.finishDialogue(), false);
+  end(game);
+  assert.equal(game.finishEnding(), false);
 });

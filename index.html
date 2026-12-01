@@ -3,11 +3,11 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="《未說出口的話》第一章。先探索十五歲時的家，再用三次行動向媽媽說出感受。">
+  <meta name="description" content="《未說出口的話》第一章。先探索十五歲時的家，拼好線索，再和媽媽聊聊今天的事。">
   <meta name="theme-color" content="#121820">
   <title>未說出口的話 · 來不及說的委屈</title>
   <link rel="stylesheet" href="styles.css">
-  <link rel="stylesheet" href="scenario.css">
+  <link rel="stylesheet" href="adventure.css">
   <script type="module" src="src/main.js"></script>
 </head>
 <body>
@@ -18,7 +18,7 @@
         <span lang="en">The Unspoken Words</span>
       </div>
       <nav class="toolbar" aria-label="遊戲工具">
-        <button id="inventory-button" class="button plain compact" type="button" hidden><kbd>I</kbd> 線索</button>
+        <button id="inventory-button" class="button plain compact" type="button" hidden><kbd>I</kbd> 背包</button>
         <button id="help-button" class="button plain compact" type="button"><span class="help-icon" aria-hidden="true">?</span> 操作說明</button>
       </nav>
     </div>
@@ -36,9 +36,9 @@
       <figure class="room-frame title-room">
         <div class="room-heading">
           <span class="room-place">主角房間</span>
-          <span class="room-time">6 月 12 日 · 星期五 · 傍晚</span>
+          <span class="room-time">6 月 12 日 · 星期五 · 19:40</span>
         </div>
-        <canvas id="title-map" width="640" height="448" role="img" aria-label="傍晚的像素風房間，主角站在木地板上"></canvas>
+        <canvas id="title-map" width="640" height="448" role="img" aria-label="夜晚的像素風房間，主角站在木地板上"></canvas>
       </figure>
     </section>
 
@@ -55,7 +55,7 @@
         <div class="room-frame game-room">
           <div class="room-heading">
             <span id="play-place" class="room-place">主角房間</span>
-            <span id="room-position" class="room-time" aria-live="polite">6 月 12 日 · 星期五 · 傍晚</span>
+            <span id="room-position" class="room-time" aria-live="polite">6 月 12 日 · 星期五 · 19:40</span>
           </div>
           <div class="map-viewport">
             <canvas id="game-map" width="672" height="504" aria-label="住宅探索地圖，使用方向鍵或 WASD 移動"></canvas>
@@ -63,14 +63,9 @@
               <strong lang="en">MEMORY SHIFT</strong>
               <span>記憶轉折</span>
             </div>
-            <div id="notification" class="notification" hidden>
-              <span id="notice-copy" role="status"></span>
-              <button id="notice-dismiss" type="button" class="notice-dismiss" aria-label="關閉提示">×</button>
-            </div>
           </div>
           <div id="exploration-prompt" class="room-prompt">
             <p id="nearby" class="nearby" aria-live="polite"></p>
-            <p id="proximity-cost" class="nearby-detail"></p>
           </div>
         </div>
 
@@ -85,10 +80,15 @@
       </div>
     </section>
 
-    <section id="scenario-screen" class="scenario-screen" aria-labelledby="scenario-title" hidden></section>
+    <section id="closeup-screen" class="closeup-screen" aria-labelledby="closeup-title" hidden></section>
+    <section id="dialogue-screen" class="dialogue-screen" aria-labelledby="dialogue-title" hidden></section>
     <section id="result-screen" class="result-screen" aria-labelledby="result-title" hidden></section>
   </main>
 
+  <div id="notification" class="notification" hidden>
+    <span id="notice-copy" role="status"></span>
+    <button id="notice-dismiss" type="button" class="notice-dismiss" aria-label="關閉提示">×</button>
+  </div>
   <dialog id="dialog" aria-labelledby="dialog-title"></dialog>
   <noscript>請啟用 JavaScript，再用本機瀏覽器開啟遊戲。</noscript>
 </body>

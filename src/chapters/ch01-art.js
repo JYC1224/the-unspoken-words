@@ -103,6 +103,8 @@ function drawFurniture(ctx, chapter, zone) {
     rect(ctx, "#f3d199", dx + 51, dy + 6, 22, 8);
     rect(ctx, "#547276", dx + dw - 29, dy + 9, 8, 19);
     rect(ctx, "#aa8a58", dx + dw - 19, dy + 11, 7, 17);
+    rect(ctx, "#9e6e60", dx + dw - 23, dy + 33, 17, 11);
+    rect(ctx, "#e4c8a7", dx + dw - 21, dy + 35, 13, 2);
 
     const [bx, by, bw, bh] = box("bed");
     woodTop(ctx, bx, by, bw, bh);
@@ -237,32 +239,27 @@ function drawDoor(ctx, size, door, locked, frontier) {
   }
 }
 
-function drawOpenObjects(ctx, chapter, discovered, containers, explored, placed) {
+function drawOpenObjects(ctx, chapter, flag, has) {
   const size = chapter.room.tileSize;
-  const [dx, dy] = chapter.room.containers.NODE_DRAWER.tile.map((value) => value * size);
-  if (containers?.has("NODE_DRAWER")) {
+  if (flag("drawerOpen")) {
+    const [dx, dy] = chapter.objects.NODE_DRAWER.tile.map((value) => value * size);
     rect(ctx, "#6c4a3e", dx - 5, dy + 13, 32, 11);
     rect(ctx, "#a37454", dx - 5, dy + 21, 32, 4);
     rect(ctx, "#e1c5a2", dx + 10, dy + 14, 12, 6);
     rect(ctx, "#9e6259", dx, dy + 12, 10, 8);
   }
-  if (containers?.has("NODE_CABINET")) {
+  if (has("I_CARE_AVAILABLE")) {
     const [mx, my] = chapter.objects.OBJ_MEDKIT.tile.map((value) => value * size);
     rect(ctx, "#573e39", mx + 3, my + 1, 21, 20);
     rect(ctx, "#e4cfac", mx + 5, my + 4, 16, 13);
     rect(ctx, "#bb7164", mx + 11, my + 6, 3, 9);
     rect(ctx, "#bb7164", mx + 8, my + 9, 9, 3);
   }
-  if (explored?.has("OBJ_BAG")) {
+  if (flag("bagOpen")) {
     const [bx, by] = chapter.objects.OBJ_BAG.tile.map((value) => value * size);
     rect(ctx, "#30382f", bx + 6, by + 6, 15, 9);
     rect(ctx, "#e4d1a5", bx + 9, by + 4, 10, 9);
     rect(ctx, "#b49370", bx + 11, by + 8, 5, 1);
-  }
-  if (discovered.has("F") && placed === "NODE_TRAY") {
-    const [tx, ty] = chapter.objects.NODE_TRAY.tile.map((value) => value * size);
-    rect(ctx, "#f2dfb5", tx + 7, ty + 6, 14, 9);
-    rect(ctx, "#b49674", tx + 10, ty + 9, 8, 1);
   }
 }
 
@@ -270,7 +267,7 @@ export function paintRoom(ctx, art, chapter, view) {
   const { room } = chapter;
   const {
     position, facing, stride = 0, cool = false, tint = 1, discovered, shortcuts,
-    reveals, now = 0, markers = [], nearby, companion, carried, placed, containers, explored,
+    reveals, now = 0, markers = [], nearby, companion, flag = () => false, has = () => false,
   } = view;
   const size = room.tileSize;
   rect(ctx, "#141c27", 0, 0, room.columns * size, room.rows * size);
@@ -283,9 +280,9 @@ export function paintRoom(ctx, art, chapter, view) {
   }
   for (const [id, door] of Object.entries(room.doors)) {
     if (!door.between.some((zone) => discovered.has(zone))) continue;
-    drawDoor(ctx, size, door, door.cost && !shortcuts?.has(id), !door.between.every((zone) => discovered.has(zone)));
+    drawDoor(ctx, size, door, door.shortcut && !shortcuts?.has(id), !door.between.every((zone) => discovered.has(zone)));
   }
-  drawOpenObjects(ctx, chapter, discovered, containers, explored, placed);
+  drawOpenObjects(ctx, chapter, flag, has);
   if (cool) {
     ctx.save();
     ctx.globalAlpha = tint;
@@ -304,8 +301,4 @@ export function paintRoom(ctx, art, chapter, view) {
   const y = (position[1] + .5) * size;
   if (companion) drawPlayer(ctx, (companion[0] + .5) * size, (companion[1] + .5) * size, "left", 0, true);
   drawPlayer(ctx, x, y, facing, stride);
-  if (carried) {
-    rect(ctx, "#ad805e", Math.round(x) + 5, Math.round(y) + 1, 9, 7);
-    rect(ctx, "#edc28d", Math.round(x) + 6, Math.round(y), 7, 5);
-  }
 }

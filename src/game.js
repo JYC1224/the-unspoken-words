@@ -1,18 +1,15 @@
-import {
-  canAffordExploration, discoveryOf, doorBetween, sameTile, stepInRoom, zoneAt, zoneDistances,
-} from "./room.js";
-import { inspectSituation, performAction, startSituation } from "./situation.js";
+import { discoveryOf, objectAt, sameTile, stepInRoom, zoneAt } from "./room.js";
+import { converse, dialogueResult, dialogueView, newDialogue, nextDialogue } from "./dialogue.js";
+import { assembled, fitPiece, initialPieces } from "./puzzle.js";
 
 export const Phase = Object.freeze({
-  TITLE: "TITLE",
-  INTRO: "INTRO",
-  EXPLORATION: "EXPLORATION",
-  CROSSROADS: "CROSSROADS",
-  MEMORY_SHIFT: "MEMORY_SHIFT",
-  SCENARIO: "SCENARIO",
-  ENDING: "ENDING",
-  RESULT: "RESULT",
+  TITLE: "TITLE", INTRO: "INTRO", EXPLORATION: "EXPLORATION", MEMORY_SHIFT: "MEMORY_SHIFT",
+  DIALOGUE: "DIALOGUE", ENDING: "ENDING", RESULT: "RESULT",
 });
+
+export const View = Object.freeze({ RPG: "RPG", CLOSE_UP: "CLOSE_UP", DIALOGUE: "DIALOGUE" });
+
+const failure = (message) => ({ ok: false, message });
 
 export class Game {
   constructor(chapter) {
@@ -24,28 +21,11 @@ export class Game {
     const position = [...this.chapter.room.start];
     const currentZone = zoneAt(this.chapter.room, position);
     this.state = {
-      phase: Phase.TITLE,
-      position,
-      currentZone,
-      discoveredRooms: new Set([currentZone]),
-      openContainers: new Set(),
-      openShortcuts: new Set(),
-      movementRemaining: this.chapter.movesPerTurn,
-      movementLog: [],
-      ap: this.chapter.initialAP,
-      spentAP: 0,
-      movementAP: 0,
-      memoryCount: 0,
-      exploredObjects: new Set(),
-      inventory: new Set(),
-      paidExploreCount: 0,
-      crossroadsTriggered: false,
-      crossroadsChoice: null,
-      memoryShiftTriggered: false,
-      shiftReason: null,
-      pending: null,
-      situation: null,
-      resolution: null,
+      phase: Phase.TITLE, view: View.RPG, position, currentZone, closeUp: null,
+      discoveredRooms: new Set([currentZone]), openShortcuts: new Set(),
+      owned: new Set(), sceneFlags: {}, pieces: initialPieces(this.chapter.puzzle),
+      deepRemaining: this.chapter.deepLimit, investigationRemaining: this.chapter.investigationLimit,
+      invitation: false, crossroadsChoice: null, dialogue: null, investigation: null, drafts: new Map(), resolution: null,
     };
   }
 
@@ -59,239 +39,339 @@ export class Game {
   enterExploration() {
     if (this.state.phase !== Phase.INTRO) return false;
     this.state.phase = Phase.EXPLORATION;
-    this.#checkShift();
     return true;
   }
 
-  reachableZones() {
-    const state = this.state;
-    return [...zoneDistances(this.chapter.room, state.currentZone, state.openShortcuts)]
-      .filter(([, distance]) => distance <= state.movementRemaining)
-      .map(([id]) => id);
+  get exploringHouse() {
+    return this.state.phase === Phase.EXPLORATION || Boolean(this.state.investigation);
+  }
+
+  get canMove() {
+    return this.exploringHouse && this.state.view === View.RPG;
+  }
+
+  get isTalking() {
+    return this.state.phase === Phase.DIALOGUE && this.state.view === View.DIALOGUE;
+  }
+
+  get effectiveOwned() {
+    const draft = this.state.investigation?.draft;
+    return draft?.owned.size ? new Set([...this.state.owned, ...draft.owned]) : this.state.owned;
+  }
+
+  has(id) {
+    return this.state.owned.has(id) || Boolean(this.state.investigation?.draft.owned.has(id));
+  }
+
+  flag(id) {
+    return this.state.investigation?.draft.flags[id] ?? this.state.sceneFlags[id] ?? false;
+  }
+
+  get pieces() {
+    return this.state.investigation?.draft.pieces ?? this.state.pieces;
+  }
+
+  get sceneContext() {
+    return { flag: (id) => this.flag(id), has: (id) => this.has(id) };
   }
 
   discoveryOf(id) {
     return discoveryOf(this.chapter.room, this.state, id);
   }
 
-  isRevealed(id) {
+  atObject(id) {
     const object = this.chapter.objects[id];
-    return Boolean(object && this.state.discoveredRooms.has(zoneAt(this.chapter.room, object.at))
-      && (!object.container || this.state.openContainers.has(object.container)));
+    return Boolean(object && sameTile(object.at, this.state.position));
   }
 
-  openContainer(id) {
-    const state = this.state;
-    const container = this.chapter.room.containers[id];
-    if (state.phase !== Phase.EXPLORATION || state.pending || !container || !sameTile(container.at, state.position)) return false;
-    state.openContainers.add(id);
-    return true;
+  get nearby() {
+    if (!this.canMove) return null;
+    const { position, currentZone } = this.state;
+    return Object.entries(this.chapter.room.doors).find(([, door]) =>
+      door.at?.[currentZone] && sameTile(door.at[currentZone], position))?.[0]
+      ?? objectAt(this.chapter.objects, position);
   }
 
-  shortcutProblem(id) {
+  move([dx, dy]) {
     const state = this.state;
-    const door = this.chapter.room.doors[id];
-    const at = door?.at?.[state.currentZone];
-    if (!door?.cost || !at || !sameTile(at, state.position)) return "location";
-    if (state.openShortcuts.has(id)) return "opened";
-    if (state.phase !== Phase.EXPLORATION || state.pending) return "phase";
-    if (state.ap < door.cost) return "ap";
+    if (!this.canMove) return "unavailable";
+    if (!Number.isInteger(dx) || !Number.isInteger(dy) || Math.abs(dx) + Math.abs(dy) !== 1) return "direction";
+    const room = this.chapter.room;
+    const next = stepInRoom(room, state.position, [dx, dy], state.openShortcuts);
+    if (next === state.position) {
+      const attempted = [next[0] + dx, next[1] + dy];
+      const locked = Object.entries(room.doors).some(([id, door]) =>
+        door.shortcut && !state.openShortcuts.has(id) && sameTile(door.tile, attempted));
+      return locked ? "shortcut" : "wall";
+    }
+    state.currentZone = zoneAt(room, next);
+    state.discoveredRooms.add(state.currentZone);
+    state.position = next;
     return null;
   }
 
   openShortcut(id) {
-    if (this.shortcutProblem(id)) return false;
-    this.state.openShortcuts.add(id);
-    this.#spendAP(this.chapter.room.doors[id].cost);
-    this.state.movementRemaining = this.chapter.movesPerTurn;
-    this.#checkShift();
+    const { currentZone, position, openShortcuts } = this.state;
+    const at = this.chapter.room.doors[id]?.at?.[currentZone];
+    if (!this.canMove || !at || !sameTile(at, position) || openShortcuts.has(id)) return false;
+    openShortcuts.add(id);
     return true;
   }
 
-  move(direction) {
-    const state = this.state;
-    if (state.phase !== Phase.EXPLORATION || state.pending) return "unavailable";
-    const [dx, dy] = direction;
-    if (!Number.isInteger(dx) || !Number.isInteger(dy) || Math.abs(dx) + Math.abs(dy) !== 1) return "direction";
-    const room = this.chapter.room;
-    const target = stepInRoom(room, state.position, direction, state.openShortcuts);
-    if (target === state.position) {
-      const next = [target[0] + dx, target[1] + dy];
-      const closedDoor = Object.entries(room.doors).some(([id, door]) => (
-        door.cost && !state.openShortcuts.has(id) && sameTile(door.tile, next)
-      ));
-      return closedDoor ? "shortcut" : "wall";
-    }
-    const zone = zoneAt(room, target);
-    const from = state.currentZone;
-    if (zone !== from) {
-      const entry = doorBetween(room, from, zone);
-      if (!entry || (entry[1].cost && !state.openShortcuts.has(entry[0]))) return "adjacency";
-      if (!state.movementRemaining) return "movement";
-      state.currentZone = zone;
-      state.movementRemaining -= 1;
-      state.discoveredRooms.add(zone);
-      state.movementLog.push({
-        from, to: zone,
-        shortcut: entry[1].cost ? entry[0] : null,
-      });
-    }
-    state.position = target;
-    if (from !== zone) this.#checkShift();
-    return null;
-  }
-
-  #spendAP(amount) {
-    this.state.ap -= amount;
-    this.state.spentAP += amount;
-  }
-
-  canReplanMovement() {
-    const state = this.state;
-    return state.phase === Phase.EXPLORATION && !state.pending && !state.movementRemaining && state.ap > 0;
-  }
-
-  replanMovement() {
-    if (!this.canReplanMovement()) return false;
-    this.#spendAP(1);
-    this.state.movementAP += 1;
-    this.state.movementRemaining = this.chapter.movesPerTurn;
-    this.#checkShift();
+  openScene(id, portable = false) {
+    if (!this.canMove || !Object.hasOwn(this.chapter.closeUps, id)) return false;
+    const near = this.chapter.objects[this.nearby]?.closeUp === id;
+    const portableItem = this.chapter.closeUps[id].portableItem;
+    if (!near && !(portable && portableItem && this.has(portableItem))) return false;
+    this.state.view = View.CLOSE_UP;
+    this.state.closeUp = id;
     return true;
   }
 
-  explorationProblem(id) {
+  leaveScene() {
+    if (this.state.view !== View.CLOSE_UP) return false;
+    this.state.view = View.RPG;
+    this.state.closeUp = null;
+    return true;
+  }
+
+  #scopeProblem(group) {
+    if (this.state.phase === Phase.EXPLORATION) return null;
+    const investigation = this.state.investigation;
+    if (investigation?.done) return "調查已完成，可以返回目前的對話。";
+    if (investigation?.id === group) return null;
+    return "這不是目前的調查目標。";
+  }
+
+  #update(group, { awards = [], marks = {}, pieces }) {
+    const problem = this.#scopeProblem(group);
+    if (problem) return failure(problem);
+    const added = awards.filter((id) => !this.has(id));
     const state = this.state;
+    const investigation = state.investigation;
+    if (investigation) {
+      const { draft, target } = investigation;
+      for (const id of added) draft.owned.add(id);
+      Object.assign(draft.flags, marks);
+      if (pieces) draft.pieces = pieces;
+      if (target.rewards?.every((id) => this.has(id)) || target.either?.some((id) => this.has(id))) {
+        for (const id of draft.owned) state.owned.add(id);
+        Object.assign(state.sceneFlags, draft.flags);
+        if (draft.pieces) state.pieces = draft.pieces;
+        state.investigationRemaining -= 1;
+        investigation.done = true;
+        state.drafts.delete(group);
+      }
+      return { ok: true, added, completed: investigation.done };
+    }
+
+    for (const id of added) state.owned.add(id);
+    Object.assign(state.sceneFlags, marks);
+    if (pieces) state.pieces = pieces;
+    const invited = !state.invitation && this.chapter.invitation.sources.some((id) => state.owned.has(id));
+    if (invited) state.invitation = true;
+    return { ok: true, added, invited };
+  }
+
+  inspectObject(id) {
     const object = this.chapter.objects[id];
-    if (state.phase !== Phase.EXPLORATION || state.pending || !object?.cost) return "unavailable";
-    if (state.exploredObjects.has(id)) return "explored";
-    if (!sameTile(object.at, state.position)) return "location";
-    if (!this.isRevealed(id)) return "hidden";
-    if (state.ap < object.cost) return "ap";
-    return null;
+    if (!this.canMove || !this.atObject(id) || !object.awards) return failure("請靠近要查看的物件。");
+    if (object.awards.every((key) => this.has(key))) return { ok: true, added: [] };
+    return this.#update(object.group, { awards: object.awards });
   }
 
-  explore(id) {
-    if (this.explorationProblem(id)) return false;
-    const state = this.state;
-    const object = this.chapter.objects[id];
-    this.#spendAP(object.cost);
-    state.exploredObjects.add(id);
-    for (const reward of object.rewards) state.inventory.add(reward);
-    state.memoryCount += object.memory ?? 0;
-    state.paidExploreCount += 1;
-    state.movementRemaining = this.chapter.movesPerTurn;
-    state.pending = { type: "exploration" };
-    return true;
-  }
-
-  finishExploration() {
-    const state = this.state;
-    if (state.phase !== Phase.EXPLORATION || state.pending?.type !== "exploration") return;
-    state.pending = null;
-    if (!state.crossroadsTriggered && state.paidExploreCount >= this.chapter.crossroads.afterExplorations) {
-      state.crossroadsTriggered = true;
-      state.phase = Phase.CROSSROADS;
-      return;
+  interactScene(id, item = null) {
+    const actions = this.chapter.closeUps[this.state.closeUp]?.actions;
+    const action = actions && Object.hasOwn(actions, id) ? actions[id] : null;
+    if (this.state.view !== View.CLOSE_UP || !action || (action.when && !action.when(this.sceneContext))) {
+      return failure("現在還不能操作這個物件。");
     }
-    this.#checkShift();
+    if (action.requiresItem && (item !== action.requiresItem || !this.has(item))) return failure(action.noItem);
+    if (action.intent === "friends" || action.read?.every((key) => this.has(key))) return { ok: true, action };
+    if (action.intent === "board") {
+      const problem = !this.has(this.chapter.puzzle.reward) && this.#scopeProblem(action.group);
+      return problem ? failure(problem) : { ok: true, action };
+    }
+    const marks = action.toggle ? { [action.toggle]: !this.flag(action.toggle) } : action.marks;
+    const result = this.#update(action.group, { awards: action.awards, marks });
+    return { ...result, action };
   }
 
-  canChooseCrossroads(id) {
-    const state = this.state;
-    const choice = this.chapter.crossroads.choices[id];
-    return choice && state.phase === Phase.CROSSROADS && !state.crossroadsChoice && state.ap >= choice.cost;
+  #puzzleProblem() {
+    const puzzle = this.chapter.puzzle;
+    if (this.state.view !== View.CLOSE_UP || this.state.closeUp !== puzzle.scene) return "請先到拼組桌面。";
+    if (this.has(puzzle.reward)) return "通知單已經拼好了。";
+    return this.#scopeProblem(puzzle.group);
+  }
+
+  placePiece(id, x, y, rotate = false) {
+    const puzzle = this.chapter.puzzle;
+    const problem = this.#puzzleProblem();
+    if (problem) return failure(problem);
+    if (!Object.hasOwn(puzzle.pieces, id) || !this.has(id) || !Number.isFinite(x) || !Number.isFinite(y)) {
+      return failure("請先找到這張碎片。");
+    }
+    const angle = (this.pieces[id].angle + (rotate ? 90 : 0)) % 360;
+    const pieces = { ...this.pieces, [id]: fitPiece(puzzle, id, x, y, angle) };
+    const complete = assembled(puzzle, pieces, this.effectiveOwned);
+    return this.#update(puzzle.group, { pieces, awards: complete ? [puzzle.reward] : [] });
+  }
+
+  resetPieces() {
+    const problem = this.#puzzleProblem();
+    if (problem) return failure(problem);
+    return this.#update(this.chapter.puzzle.group, { pieces: initialPieces(this.chapter.puzzle) });
+  }
+
+  get crossroadsPending() {
+    return this.has(this.chapter.crossroads.trigger) && !this.state.crossroadsChoice;
   }
 
   chooseCrossroads(id) {
-    if (!this.canChooseCrossroads(id)) return false;
-    const choice = this.chapter.crossroads.choices[id];
-    this.state.crossroadsChoice = id;
-    this.#spendAP(choice.cost);
-    for (const reward of choice.rewards ?? []) this.state.inventory.add(reward);
-    return true;
-  }
-
-  finishCrossroads() {
-    const state = this.state;
-    if (state.phase !== Phase.CROSSROADS || !state.crossroadsChoice) return;
-    state.phase = Phase.EXPLORATION;
-    this.#checkShift();
-  }
-
-  #checkShift() {
-    const state = this.state;
-    if (state.phase !== Phase.EXPLORATION || state.pending || state.memoryShiftTriggered) return;
-
-    let reason;
-    if (state.ap === 0) reason = "ap";
-    else if (state.memoryCount >= this.chapter.memoryTarget) reason = "memory";
-    else if (!canAffordExploration(this.chapter, state)) reason = "unaffordable";
-    if (!reason) return;
-    if (!state.crossroadsTriggered) {
-      state.crossroadsTriggered = true;
-      state.phase = Phase.CROSSROADS;
-      return;
+    const { choices, scene, target } = this.chapter.crossroads;
+    if (this.state.closeUp !== scene || !this.crossroadsPending || !Object.hasOwn(choices, id)) {
+      return failure("這則訊息已經處理過，或還未查看手機紀錄。");
     }
-
-    state.shiftReason = reason;
-    state.phase = Phase.MEMORY_SHIFT;
-    state.memoryShiftTriggered = true;
-    state.ap = 0;
-    state.movementRemaining = this.chapter.movesPerTurn;
-  }
-
-  enterScenario() {
-    if (this.state.phase !== Phase.MEMORY_SHIFT) return false;
-    this.state.phase = Phase.SCENARIO;
-    this.state.movementRemaining = 0;
-    this.state.situation = startSituation(this.chapter.situation);
-    return true;
-  }
-
-  get situationView() {
-    const state = this.state;
-    return state.situation ? inspectSituation(this.chapter.situation, state.situation, state.inventory) : null;
-  }
-
-  takeAction(id, aid, expectedRound) {
-    const state = this.state;
-    if (state.phase !== Phase.SCENARIO) return { ok: false, reason: "今晚的情境行動已經結束。" };
-    const result = performAction(this.chapter.situation, state.situation, state.inventory, id, aid, expectedRound);
-    if (result.ok) {
-      state.situation = result.situation;
-      state.inventory = result.inventory;
-    }
+    const choice = choices[id];
+    const result = this.#update(target, { awards: [choice.reward] });
+    if (result.ok) this.state.crossroadsChoice = id;
     return result;
   }
 
-  finishStrategy() {
+  #hasRequirements(definition) {
+    const owned = this.state.owned;
+    return (!definition.requires || definition.requires.every((id) => owned.has(id)))
+      && (!definition.either || definition.either.some((id) => owned.has(id)));
+  }
+
+  deepProblem(id) {
+    const definition = this.chapter.deep[id];
+    if (!definition || !this.#hasRequirements(definition)) return "先取得這個來源的基本資訊。";
+    if (this.state.owned.has(definition.reward)) return "這項深入調查已經完成。";
+    if (!this.state.deepRemaining) return "深入調查的機會已用完。";
+    return this.#scopeProblem(id);
+  }
+
+  investigateDeep(id) {
+    const problem = this.deepProblem(id);
+    if (problem) return failure(problem);
+    const definition = this.chapter.deep[id];
+    const atSource = definition.closeUp ? this.state.closeUp === definition.closeUp : this.canMove && this.atObject(definition.object);
+    if (!atSource) return failure("請先回到這項資料的來源。");
+    const result = this.#update(id, { awards: [definition.reward] });
+    if (result.ok) this.state.deepRemaining -= 1;
+    return result;
+  }
+
+  offerMother() {
+    if (this.state.phase !== Phase.EXPLORATION || !this.canMove || !this.atObject(this.chapter.invitation.at)) return false;
+    this.state.invitation = true;
+    return true;
+  }
+
+  startDialogue() {
+    if (!this.state.invitation || !this.offerMother()) return false;
+    this.state.phase = Phase.MEMORY_SHIFT;
+    return true;
+  }
+
+  enterDialogue() {
+    if (this.state.phase !== Phase.MEMORY_SHIFT) return false;
+    this.state.phase = Phase.DIALOGUE;
+    this.state.view = View.DIALOGUE;
+    this.state.dialogue = newDialogue();
+    return true;
+  }
+
+  get conversation() {
+    if (!this.state.dialogue) return null;
+    return dialogueView(this.chapter.dialogue, this.state.dialogue, this.state.owned);
+  }
+
+  speak(kind, id, expectedRound) {
+    if (!this.isTalking) return false;
+    if (kind === "present") {
+      const record = this.chapter.records[id];
+      if (!record || record.privateRecord || !["information", "deep"].includes(record.category)) return false;
+    }
+    const update = converse(this.chapter.dialogue, this.state.dialogue, this.state.owned, kind, id, expectedRound);
+    if (!update) return false;
+    if (update.reward) this.state.owned.add(update.reward);
+    this.state.dialogue = update.state;
+    return true;
+  }
+
+  advance(expectedRound) {
+    if (!this.isTalking) return false;
+    const update = nextDialogue(this.chapter.dialogue, this.state.dialogue, expectedRound);
+    if (!update) return false;
+    if (update.finished) return this.finishDialogue();
+    this.state.dialogue = update.state;
+    return true;
+  }
+
+  investigationTargets() {
+    if (!this.isTalking || this.state.dialogue.committed || !this.state.investigationRemaining) return [];
+    const owned = this.state.owned;
+    const regular = Object.entries(this.chapter.investigationTargets)
+      .filter(([, target]) => target.rewards ? !target.rewards.every((id) => owned.has(id))
+        : !target.either.some((id) => owned.has(id)))
+      .filter(([, target]) => !target.requires || target.requires.every((id) => owned.has(id)))
+      .map(([id, target]) => ({ id, ...target }));
+    const deep = Object.entries(this.chapter.deep)
+      .filter(([, target]) => this.state.deepRemaining && this.#hasRequirements(target) && !owned.has(target.reward))
+      .map(([id, target]) => ({ id, ...target, rewards: [target.reward], hint: target.prompt, deep: true }));
+    return [...regular, ...deep];
+  }
+
+  startInvestigation(id) {
+    const target = this.investigationTargets().find((candidate) => candidate.id === id);
+    if (!target) return false;
     const state = this.state;
-    if (state.phase !== Phase.SCENARIO) return false;
-    state.resolution = this.situationView.result;
+    const draft = state.drafts.get(id) ?? { owned: new Set(), flags: {}, pieces: null };
+    state.investigation = { id, target, draft, origin: state.position, done: false };
+    state.view = View.RPG;
+    return true;
+  }
+
+  leaveInvestigation() {
+    const state = this.state;
+    const investigation = state.investigation;
+    if (!investigation || state.view !== View.RPG) return false;
+    if (!investigation.done) state.drafts.set(investigation.id, investigation.draft);
+    state.position = investigation.origin;
+    state.currentZone = zoneAt(this.chapter.room, state.position);
+    state.investigation = null;
+    state.view = View.DIALOGUE;
+    return true;
+  }
+
+  finishDialogue() {
+    if (!this.isTalking) return false;
+    const state = this.state;
+    state.resolution = dialogueResult(this.chapter.dialogue, state.dialogue);
     state.phase = Phase.ENDING;
+    state.view = View.RPG;
     state.position = [...this.chapter.ending.at];
     state.currentZone = zoneAt(this.chapter.room, state.position);
     return true;
   }
 
   memoryRecord() {
-    const { resolution, situation } = this.state;
+    const { resolution, deepRemaining, investigationRemaining, crossroadsChoice } = this.state;
     if (!resolution) return null;
+    const { id, version, memory, deepLimit, investigationLimit } = this.chapter;
     return {
-      chapterId: this.chapter.id,
-      version: this.chapter.version,
-      memoryId: this.chapter.memory.id,
-      ...resolution,
-      usedCombo: resolution.combo?.id ?? null,
-      roundsUsed: situation.history.length,
-      summary: resolution.reflection,
-      history: situation.history,
+      chapterId: id, version, ruleset: "exploration-dialogue", memoryId: memory.id, summary: memory.summary,
+      deepUsed: deepLimit - deepRemaining, investigationUsed: investigationLimit - investigationRemaining,
+      crossroadsChoice, ...resolution,
     };
   }
 
   finishEnding() {
-    if (this.state.phase === Phase.ENDING) this.state.phase = Phase.RESULT;
+    if (this.state.phase !== Phase.ENDING) return false;
+    this.state.phase = Phase.RESULT;
+    return true;
   }
 }
 

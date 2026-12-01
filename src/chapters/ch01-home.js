@@ -19,8 +19,7 @@ export const home = {
     LIVING_ENTRY: { between: ["E", "F"], tile: [19, 13], owner: "E", axis: "vertical" },
     SHORTCUT_HALL_LIVING: {
       between: ["B", "E"], tile: [16, 9], owner: "B", axis: "horizontal",
-      title: "側門捷徑", cost: 1, at: { B: [15, 9], E: [17, 9] },
-      hint: "整理滑門旁的雜物，就能讓走廊和客廳直接相通，省去繞經餐廳的一次跨區。",
+      title: "側門捷徑", shortcut: true, at: { B: [15, 9], E: [17, 9] },
     },
   },
   furniture: {
@@ -34,15 +33,5 @@ export const home = {
     sofa: [19, 11, 3, 1],
     bag: [18, 16, 1, 1],
     entryTable: [20, 15, 2, 1],
-  },
-  containers: {
-    NODE_DRAWER: {
-      title: "書桌抽屜", tile: [10, 3], at: [10, 4],
-      hint: "抽屜裡有日記、夾在裡面的草稿，還有一個眼罩。", contents: ["OBJ_DIARY"],
-    },
-    NODE_CABINET: {
-      title: "浴室醫藥櫃", tile: [2, 8], at: [3, 8],
-      hint: "櫃子裡可能有平時使用的照顧用品。", contents: ["OBJ_MEDKIT"],
-    },
   },
 };
